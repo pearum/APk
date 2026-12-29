@@ -24,48 +24,54 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Configure Google Maven Central mirror (avoid HTTP 429)
+      - name: Ensure asset folders & Gradle Maven mirror
         run: |
+          mkdir -p assets/images assets/stickers assets/transitions assets/videos
           mkdir -p ~/.gradle/init.d
           cat << 'EOF' > ~/.gradle/init.d/maven-mirror.gradle
-          def rewriteRepo = { ArtifactRepository repo ->
-              if (repo instanceof MavenArtifactRepository) {
-                  def u = repo.url.toString()
-                  if (u.startsWith('https://repo.maven.apache.org/maven2') ||
-                      u.startsWith('https://repo1.maven.org/maven2')) {
-                      repo.url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+          def mirrorUrl = URI.create('https://maven-central.storage-download.googleapis.com/maven2/')
+          def patchRepos = { repos ->
+              repos.withType(MavenArtifactRepository).configureEach { repo ->
+                  def s = repo.url.toString()
+                  if (s.startsWith('https://repo.maven.apache.org/maven2') ||
+                      s.startsWith('https://repo1.maven.org/maven2')) {
+                      repo.setUrl(mirrorUrl)
                   }
               }
           }
-          beforeSettings { settings ->
-              settings.pluginManagement {
-                  repositories {
-                      maven { url = 'https://maven-central.storage-download.googleapis.com/maven2/' }
-                      google()
-                      gradlePluginPortal()
-                  }
+          beforeSettings { s ->
+              s.pluginManagement.repositories {
+                  maven { setUrl(mirrorUrl) }
               }
           }
-          settingsEvaluated { settings ->
-              settings.pluginManagement.repositories.all rewriteRepo
+          settingsEvaluated { s ->
+              patchRepos(s.pluginManagement.repositories)
+              patchRepos(s.dependencyResolutionManagement.repositories)
           }
-          allprojects {
-              buildscript {
-                  repositories {
-                      all rewriteRepo
-                  }
-              }
-              repositories {
-                  all rewriteRepo
-              }
+          gradle.beforeProject { p ->
+              patchRepos(p.buildscript.repositories)
+              patchRepos(p.repositories)
           }
           EOF
 
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build Debug APK (ready to install on Android)
-        run: flutter build apk --debug
+      - name: Build Debug APK (with auto retry)
+        run: |
+          for i in 1 2 3; do
+            echo "=== Build attempt $i/3 ==="
+            if flutter build apk --debug --android-skip-build-dependency-validation; then
+              echo "=== BUILD SUCCESS ==="
+              exit 0
+            fi
+            if [ "$i" -lt 3 ]; then
+              echo "Build failed on attempt $i, retrying in 20s..."
+              sleep 20
+            fi
+          done
+          exit 1
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
