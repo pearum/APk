@@ -24,6 +24,43 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Configure Google Maven Central mirror (avoid HTTP 429)
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cat << 'EOF' > ~/.gradle/init.d/maven-mirror.gradle
+          def rewriteRepo = { ArtifactRepository repo ->
+              if (repo instanceof MavenArtifactRepository) {
+                  def u = repo.url.toString()
+                  if (u.startsWith('https://repo.maven.apache.org/maven2') ||
+                      u.startsWith('https://repo1.maven.org/maven2')) {
+                      repo.url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+                  }
+              }
+          }
+          beforeSettings { settings ->
+              settings.pluginManagement {
+                  repositories {
+                      maven { url = 'https://maven-central.storage-download.googleapis.com/maven2/' }
+                      google()
+                      gradlePluginPortal()
+                  }
+              }
+          }
+          settingsEvaluated { settings ->
+              settings.pluginManagement.repositories.all rewriteRepo
+          }
+          allprojects {
+              buildscript {
+                  repositories {
+                      all rewriteRepo
+                  }
+              }
+              repositories {
+                  all rewriteRepo
+              }
+          }
+          EOF
+
       - name: Install dependencies
         run: flutter pub get
 
