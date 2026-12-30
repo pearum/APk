@@ -40,10 +40,13 @@ jobs:
                   }
               }
           }
-          beforeSettings { s ->
+             beforeSettings { s ->
               s.pluginManagement.repositories {
                   maven { setUrl(mirrorUrl) }
+                  google()
+                  gradlePluginPortal()
               }
+          }
           }
           settingsEvaluated { s ->
               patchRepos(s.pluginManagement.repositories)
